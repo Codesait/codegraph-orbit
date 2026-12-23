@@ -4,15 +4,19 @@ Walk around your codebase in 3D.
 
 codegraph-orbit is a small local viewer for code graphs built by [graphify](https://pypi.org/project/graphifyy/). Each project gets a tab. Every file, class and function is a dot, and every call, import and reference is a link you can click. Dots travel along the links to show which way things flow.
 
-- **Orbit, zoom and fly**: drag to turn, scroll to zoom, click anything to fly to it.
-- **Click a dot** to see where it lives (opens in VS Code), what it uses and what uses it.
+- **Fast on big graphs**: everything is drawn on the GPU in a handful of draw calls, and the layout runs in a background worker, so 15,000 things and 40,000 links still turn smoothly.
+- **Hover anything** to see what it is: a card with its name, file and line, and how many things it uses and is used by.
+- **Who talks to who**: pointing at a dot lights its links and fades the rest. Amber links go to what it uses, teal links come from what uses it, with arrows and moving dots showing the direction.
+- **Names that stay readable**: the busiest names show first, more appear as you zoom in, and names never pile on top of each other.
+- **Click a dot** to pin it and see where it lives (opens in VS Code), what it uses and what uses it.
 - **Click a link** to see it on its own: "`services()` calls `Runner`", with the file and line where that happens.
-- **Flow motion**: dots move from the code that uses something to the thing it uses. Show it on what you pick, everywhere, or turn it off.
-- **Groups for big projects**: graphs over 2,500 things open as groups of related code. Open a group to see what's inside, with its outside neighbours greyed out.
+- **A real loading screen**: it shows what it's doing (reading the graph, then placing things with a percentage), and a thin bar at the top keeps going until the layout has settled.
+- **Layouts are saved** in your browser, so a project you've opened before appears instantly.
+- **Groups for big projects**: graphs over 2,500 things open as groups of related code. Double-click a group to open it, with its outside neighbours greyed out.
 - **Search** any file, class or function, even when it's hidden inside a group.
-- **Settings** that stay put: flow motion and speed, colour by group, folder or kind, arrows, fading the rest, dot size by number of links, slow auto-turn, light or dark, and which link types to show.
+- **Settings** that stay put: flow motion (on what you point at, everywhere, or off) and its speed, names (smart, only around what you point at, or off), colour by group, folder or kind, glow, arrows, dot size by number of links, slow auto-turn, light or dark, and which link types to show.
 
-Everything runs on your computer. The server only listens on `127.0.0.1` and only reads the graph files you point it at. The one thing loaded from the internet is the 3D library ([3d-force-graph](https://github.com/vasturiano/3d-force-graph), pinned to one version with an integrity hash).
+Everything runs on your computer, with nothing loaded from the internet. The server only listens on `127.0.0.1` and only reads the graph files you point it at. three.js and d3-force-3d are included in `web/vendor/`.
 
 ## Quick start
 
@@ -41,7 +45,7 @@ python3 orbit.py path/to/graph.json                    # a graph file directly
 python3 orbit.py --port 8000 --no-open ~/code/app
 ```
 
-graphs are re-read when they change, so rebuild with graphify and switch tabs to see the new version.
+Graphs are re-read when they change, so rebuild with graphify and switch tabs to see the new version.
 
 ## Controls
 
@@ -50,7 +54,9 @@ graphs are re-read when they change, so rebuild with graphify and switch tabs to
 | Drag | Turn around the graph |
 | Scroll or pinch | Zoom |
 | Right-drag | Move sideways |
-| Click a dot or a link | Pick it and fly to it |
+| Point at a dot or a link | See what it is and what it connects to |
+| Click a dot or a link | Pin it and fly to it |
+| Double-click a group | Open it |
 | Click empty space or press `Esc` | Clear the pick |
 | `/` | Search |
 | `F` | Fit everything in view |
@@ -71,7 +77,9 @@ Only `id`, `source` and `target` are required. `community` drives the groups and
 ## Credits
 
 - [graphify](https://pypi.org/project/graphifyy/) builds the graphs.
-- [3d-force-graph](https://github.com/vasturiano/3d-force-graph) by Vasco Asturiano and [three.js](https://threejs.org) draw them.
+- [three.js](https://threejs.org) draws them (MIT).
+- [d3-force-3d](https://github.com/vasturiano/d3-force-3d) by Vasco Asturiano lays them out, on top of [d3](https://d3js.org) modules by Mike Bostock (ISC/MIT).
+- Ideas borrowed from [Sigma.js](https://www.sigmajs.org), Obsidian's graph view and [cosmos.gl](https://github.com/cosmograph-org/cosmos): neighbour highlighting, label priority and GPU drawing.
 
 ## License
 
