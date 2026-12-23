@@ -4,6 +4,9 @@ Walk around your codebase in 3D.
 
 codegraph-orbit is a small local viewer for code graphs built by [graphify](https://pypi.org/project/graphifyy/). Each project gets a tab. Every file, class and function is a dot, and every call, import and reference is a link you can click. Dots travel along the links to show which way things flow.
 
+- **Like a solar system**: each group of related code shares a colour. Its busiest part glows as the sun, the rest are lit planets, and links curve between them like orbits over a field of stars.
+- **Click in, click out**: click anything to fly to it; click empty space (or press `Esc`) to fly back to where you were.
+- **Trackpad gestures**: two-finger swipe turns the view, pinch zooms toward your fingers, shift-swipe slides. A mouse wheel zooms. You can make swipe zoom instead in settings.
 - **Fast on big graphs**: everything is drawn on the GPU in a handful of draw calls, and the layout runs in a background worker, so 15,000 things and 40,000 links still turn smoothly.
 - **Hover anything** to see what it is: a card with its name, file and line, and how many things it uses and is used by.
 - **Who talks to who**: pointing at a dot lights its links and fades the rest. Amber links go to what it uses, teal links come from what uses it, with arrows and moving dots showing the direction.
@@ -51,13 +54,14 @@ Graphs are re-read when they change, so rebuild with graphify and switch tabs to
 
 | Do this | To |
 | --- | --- |
-| Drag | Turn around the graph |
-| Scroll or pinch | Zoom |
-| Right-drag | Move sideways |
+| Drag, or two-finger swipe | Turn around the graph |
+| Pinch, or mouse wheel | Zoom toward the pointer |
+| Right-drag, or shift + swipe | Move sideways |
+| Arrow keys, `+` / `-` | Turn and zoom from the keyboard |
 | Point at a dot or a link | See what it is and what it connects to |
 | Click a dot or a link | Pin it and fly to it |
 | Double-click a group | Open it |
-| Click empty space or press `Esc` | Clear the pick |
+| Click empty space or press `Esc` | Clear the pick and fly back |
 | `/` | Search |
 | `F` | Fit everything in view |
 

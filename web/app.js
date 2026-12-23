@@ -30,7 +30,7 @@ const HI_CAP = 1500;     // most links drawn lit at once
 const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 
 // ---------------------------------------------------------------- settings
-const DEFAULTS = { flow: 'selected', speed: 4, labels: 'smart', colorBy: 'group', glow: true, arrows: true, sizeByLinks: true, rotate: false, light: false, hidden: {} };
+const DEFAULTS = { flow: 'selected', speed: 4, labels: 'smart', colorBy: 'group', linkColor: 'group', swipe: 'turn', stars: true, glow: true, arrows: true, sizeByLinks: true, rotate: false, light: false, hidden: {} };
 let S;
 try { S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('orbit:settings') || '{}') }; } catch { S = { ...DEFAULTS }; }
 if (!['selected', 'all', 'off'].includes(S.flow)) S.flow = 'selected';
@@ -82,15 +82,17 @@ scene.add(halo, halo2);
 
 const FLOW_VERT = `
   uniform float uTime, uSpeed, uSize, uScale;
-  attribute vec3 aB; attribute float aOff; attribute vec3 aCol; attribute float aOn;
+  attribute vec3 aB; attribute vec3 aC; attribute vec2 aR; attribute float aOff; attribute vec3 aCol; attribute float aOn;
   varying vec3 vCol; varying float vA;
   void main() {
-    vec3 d = aB - position; float len = max(length(d), 1.0);
-    float t = fract(aOff + uTime * uSpeed / len);
-    vec4 mv = modelViewMatrix * vec4(position + d * t, 1.0);
+    float len = max(length(aB - position), 1.0);
+    float u = fract(aOff + uTime * uSpeed / len);
+    float t = mix(aR.x, aR.y, u);
+    vec3 p = mix(mix(position, aC, t), mix(aC, aB, t), t);
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
     gl_PointSize = aOn > 0.0 ? clamp(uSize * uScale / -mv.z, 1.5, 22.0) : 0.0;
-    vCol = aCol; vA = aOn * smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.88, t);
+    vCol = aCol; vA = aOn * smoothstep(0.0, 0.08, u) * smoothstep(1.0, 0.88, u);
   }`;
 const FLOW_FRAG = `
   varying vec3 vCol; varying float vA;
@@ -103,6 +105,60 @@ const flowMaterial = (size) => new THREE.ShaderMaterial({
 // cylinder along +Z from 0 to 1, cone pointing +Z with its tip at 0
 const TUBE = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2);
 const CONE = new THREE.ConeGeometry(1, 1, 12).translate(0, -0.5, 0).rotateX(Math.PI / 2);
+const PIECES = 12; // a lit link is drawn as this many short tubes along its curve
+
+// planets: lit spheres with a soft atmosphere on the rim
+const rimUniform = { value: 1.4 };
+function planetMaterial() {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uRim = rimUniform;
+    sh.fragmentShader = 'uniform float uRim;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      float fres = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 2.2);
+      totalEmissiveRadiance += diffuseColor.rgb * (fres * uRim + 0.1);`);
+  };
+  return m;
+}
+
+// suns: a soft corona around the busiest thing in each group
+const CORONA_VERT = `
+  uniform float uScale; attribute float aSize; attribute vec3 aCol; attribute float aOn;
+  varying vec3 vCol; varying float vA;
+  void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+    gl_PointSize = min(aSize * uScale / -mv.z, 900.0); vCol = aCol; vA = aOn; }`;
+const CORONA_FRAG = `
+  varying vec3 vCol; varying float vA;
+  void main() { float d = length(gl_PointCoord - 0.5) * 2.0; float a = (exp(-d * d * 5.0) - 0.0067) * vA; if (a < 0.004) discard; gl_FragColor = vec4(vCol, a); }`;
+
+// a fixed starfield far behind everything
+const stars = (() => {
+  const n = 3200, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+    pos[i * 3] = r * Math.cos(th); pos[i * 3 + 1] = u; pos[i * 3 + 2] = r * Math.sin(th);
+    const w = 0.35 + Math.random() ** 2 * 0.65, tint = Math.random();
+    col[i * 3] = w * (tint < 0.15 ? 0.78 : 1); col[i * 3 + 1] = w * 0.94; col[i * 3 + 2] = w * (tint > 0.85 ? 1 : 0.86);
+    size[i] = Math.random() < 0.03 ? 2.6 : 0.7 + Math.random() * 1.1;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aCol', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uPR: { value: Math.min(devicePixelRatio, 2) } }, transparent: true, depthWrite: false,
+    vertexShader: `uniform float uPR; attribute vec3 aCol; attribute float aSize; varying vec3 vCol;
+      void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_PointSize = aSize * uPR; vCol = aCol; }`,
+    fragmentShader: `varying vec3 vCol; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; float a = smoothstep(1.0, 0.2, d); gl_FragColor = vec4(vCol, a); }`,
+  });
+  const p = new THREE.Points(g, m);
+  p.frustumCulled = false; p.renderOrder = -1;
+  return p;
+})();
+scene.add(stars);
+const bez = (ax, ay, az, cx, cy, cz, bx, by, bz, t, out, o) => {
+  const u = 1 - t, a = u * u, b = 2 * u * t, c = t * t;
+  out[o] = a * ax + b * cx + c * bx; out[o + 1] = a * ay + b * cy + c * by; out[o + 2] = a * az + b * cz + c * bz;
+};
 
 // ---------------------------------------------------------------- state
 let projects = [], project = null, raw = null;
@@ -113,6 +169,7 @@ let objs = {};             // its three.js objects
 let hover = null, sel = null; // { t: 'n', i } | { t: 'l', i }
 let focusKey = '';
 let worker = null, layoutJob = 0, userMoved = false, afterLayout = null;
+let home = null; // where the camera was before you clicked in
 const tmp = { m: new THREE.Matrix4(), q: new THREE.Quaternion(), v: new THREE.Vector3(), w: new THREE.Vector3(), s: new THREE.Vector3(), z: new THREE.Vector3(0, 0, 1), c: new THREE.Color() };
 
 // ---------------------------------------------------------------- layout cache (IndexedDB)
@@ -227,6 +284,10 @@ async function show() {
   v.pos = new Float32Array(N * 3); v.target = new Float32Array(N * 3);
   v.sx = new Float32Array(N); v.sy = new Float32Array(N); v.sw = new Float32Array(N); v.sr = new Float32Array(N);
   v.hi = [];
+  v.center = [0, 0, 0];
+  v.ctrl = new Float32Array(E * 3);
+  home = null;
+  markSuns(v);
   sizeNodes();
   buildObjects();
   renderChrome();
@@ -281,11 +342,23 @@ function startLayout(v) {
 
 function runAfterLayout() { const f = afterLayout; afterLayout = null; if (f) setTimeout(f, 50); }
 
+function markSuns(v) {
+  v.isSun = new Uint8Array(v.N); v.suns = [];
+  if (view.mode === 'groups') { for (let i = 0; i < v.N; i++) v.suns.push(i); }
+  else for (const g of groups.values()) {
+    if (view.mode === 'group' && g.g !== view.group) continue;
+    const i = v.idx.get(g.members[0]?.id);
+    if (i != null && g.members.length >= 3) v.suns.push(i);
+  }
+  for (const i of v.suns) v.isSun[i] = 1;
+}
+
 function sizeNodes() {
   const v = V;
   for (let i = 0; i < v.N; i++) {
     const n = v.nodes[i];
     v.radius[i] = n.isGroup ? 2.5 + Math.cbrt(n.count) * 2.6 : n.ghost ? 1.4 : S.sizeByLinks ? 1.6 + Math.sqrt(v.deg[i]) * 0.85 : 2.2;
+    if (v.isSun[i] && !n.isGroup) v.radius[i] = Math.max(v.radius[i] * 1.5, 4);
   }
 }
 
@@ -305,32 +378,60 @@ function baseNodeColor(n, out) {
 function dropObject(o) { if (!o) return; scene.remove(o); if (o.geometry !== TUBE && o.geometry !== CONE) o.geometry?.dispose(); o.material?.dispose(); }
 function disposeObjects() { for (const o of Object.values(objs)) dropObject(o); objs = {}; }
 
+function fillBaseColors(v) {
+  for (let i = 0; i < v.N; i++) {
+    baseNodeColor(v.nodes[i], tmp.c);
+    if (v.isSun[i] && !S.light && !v.nodes[i].isGroup) tmp.c.offsetHSL(0, 0.06, 0.1);
+    tmp.c.toArray(v.baseCol, i * 3);
+  }
+}
+
 function buildObjects() {
   disposeObjects();
   const v = V, { N, E } = v;
+  v.seg = E > 20000 ? 4 : E > 6000 ? 6 : 10;
+  const SEG = v.seg;
+  v.segW = new Float32Array((SEG + 1) * 3);
+  for (let j = 0; j <= SEG; j++) { const t = j / SEG, u = 1 - t; v.segW[j * 3] = u * u; v.segW[j * 3 + 1] = 2 * u * t; v.segW[j * 3 + 2] = t * t; }
+  v.relCol = new Float32Array(E * 3);
+  v.links.forEach((l, k) => tmp.c.set(relColor(l.r)).toArray(v.relCol, k * 3));
+
   const detail = N > 6000 ? 1 : 2;
-  const nodes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, detail), new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.08 }), Math.max(1, N));
+  const nodes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, detail), planetMaterial(), Math.max(1, N));
   nodes.count = N;
   nodes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   nodes.frustumCulled = false;
   v.baseCol = new Float32Array(N * 3);
-  for (let i = 0; i < N; i++) { baseNodeColor(v.nodes[i], tmp.c); tmp.c.toArray(v.baseCol, i * 3); nodes.setColorAt(i, tmp.c); }
+  fillBaseColors(v);
+  for (let i = 0; i < N; i++) nodes.setColorAt(i, tmp.c.fromArray(v.baseCol, i * 3));
   scene.add(nodes);
 
   const lg = new THREE.BufferGeometry();
-  lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(E * 6), 3).setUsage(THREE.DynamicDrawUsage));
-  lg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(E * 8), 4));
+  lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(E * SEG * 6), 3).setUsage(THREE.DynamicDrawUsage));
+  lg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(E * SEG * 8), 4));
   const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
   lines.frustumCulled = false;
   scene.add(lines);
 
-  const hiTubes = new THREE.InstancedMesh(TUBE, new THREE.MeshBasicMaterial({ toneMapped: false }), HI_CAP);
+  const cg = new THREE.BufferGeometry(), S2 = v.suns.length;
+  cg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(S2 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  cg.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(S2), 1));
+  cg.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(S2 * 3), 3));
+  cg.setAttribute('aOn', new THREE.BufferAttribute(new Float32Array(S2), 1));
+  const coronas = new THREE.Points(cg, new THREE.ShaderMaterial({
+    uniforms: { uScale: { value: 400 } }, vertexShader: CORONA_VERT, fragmentShader: CORONA_FRAG,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  coronas.frustumCulled = false;
+  scene.add(coronas);
+
+  const hiTubes = new THREE.InstancedMesh(TUBE, new THREE.MeshBasicMaterial({ toneMapped: false }), HI_CAP * PIECES);
   const hiCones = new THREE.InstancedMesh(CONE, new THREE.MeshBasicMaterial({ toneMapped: false }), HI_CAP);
   hiTubes.setColorAt(0, tmp.c.set('#ffffff')); hiCones.setColorAt(0, tmp.c);
   hiTubes.count = hiCones.count = 0; hiTubes.frustumCulled = hiCones.frustumCulled = false;
   scene.add(hiTubes, hiCones);
 
-  objs = { nodes, lines, hiTubes, hiCones, flowAll: null, flowHi: null };
+  objs = { nodes, lines, coronas, hiTubes, hiCones, flowAll: null, flowHi: null };
   buildAmbientFlow();
   applyTheme();
   recolor();
@@ -340,6 +441,9 @@ function makeFlow(count, size) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
   g.setAttribute('aB', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('aC', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  const r = new Float32Array(count * 2); for (let i = 0; i < count; i++) r[i * 2 + 1] = 1;
+  g.setAttribute('aR', new THREE.BufferAttribute(r, 2).setUsage(THREE.DynamicDrawUsage));
   g.setAttribute('aOff', new THREE.BufferAttribute(new Float32Array(count), 1));
   g.setAttribute('aCol', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
   g.setAttribute('aOn', new THREE.BufferAttribute(new Float32Array(count), 1));
@@ -364,6 +468,22 @@ function buildAmbientFlow() {
 const focusNode = () => (hover?.t === 'n' ? hover.i : hover ? null : sel?.t === 'n' ? sel.i : null);
 const focusLink = () => (hover?.t === 'l' ? hover.i : hover ? null : sel?.t === 'l' ? sel.i : null);
 
+function colorLines() {
+  const v = V, col = objs.lines.geometry.attributes.color.array, SEG = v.seg, byKind = S.linkColor === 'kind';
+  const baseA = (v.E > 12000 ? 0.1 : v.E > 3000 ? 0.16 : 0.26) * (S.light ? 1.5 : 1);
+  for (let k = 0; k < v.E; k++) {
+    const l = v.links[k], a = relOn(l.r) ? baseA : 0;
+    const A = byKind ? v.relCol : v.baseCol, ia = byKind ? k * 3 : l.s * 3, ib = byKind ? k * 3 : l.t * 3;
+    const r0 = A[ia], g0 = A[ia + 1], b0 = A[ia + 2], r1 = A[ib], g1 = A[ib + 1], b1 = A[ib + 2];
+    let o = k * SEG * 8;
+    for (let j = 0; j < SEG; j++) for (let e = 0; e < 2; e++) {
+      const t = (j + e) / SEG;
+      col[o] = r0 + (r1 - r0) * t; col[o + 1] = g0 + (g1 - g0) * t; col[o + 2] = b0 + (b1 - b0) * t; col[o + 3] = a; o += 4;
+    }
+  }
+  objs.lines.geometry.attributes.color.needsUpdate = true;
+}
+
 function recolor() {
   const v = V; if (!v || !objs.nodes) return;
   const fn = focusNode(), fl = focusLink();
@@ -386,16 +506,22 @@ function recolor() {
   }
   if (nodes.instanceColor) nodes.instanceColor.needsUpdate = true;
 
-  const col = objs.lines.geometry.attributes.color.array;
-  const baseA = v.E > 12000 ? 0.13 : v.E > 3000 ? 0.2 : 0.3;
-  for (let k = 0; k < v.E; k++) {
-    const l = v.links[k];
-    tmp.c.set(relColor(l.r));
-    const a = !relOn(l.r) ? 0 : lit.has(k) ? 0 : focused ? (S.light ? 0.05 : 0.035) : baseA * (S.light ? 1.4 : 1);
-    col[k * 8] = col[k * 8 + 4] = tmp.c.r; col[k * 8 + 1] = col[k * 8 + 5] = tmp.c.g; col[k * 8 + 2] = col[k * 8 + 6] = tmp.c.b;
-    col[k * 8 + 3] = col[k * 8 + 7] = a;
-  }
-  objs.lines.geometry.attributes.color.needsUpdate = true;
+  // suns
+  const on = objs.coronas.geometry.attributes.aOn.array, cs = objs.coronas.geometry.attributes.aCol.array, sz = objs.coronas.geometry.attributes.aSize.array;
+  v.suns.forEach((i, j) => {
+    on[j] = focused && !near.has(i) ? 0.05 : view.mode === 'groups' ? 0.3 : 0.5;
+    cs[j * 3] = v.baseCol[i * 3]; cs[j * 3 + 1] = v.baseCol[i * 3 + 1]; cs[j * 3 + 2] = v.baseCol[i * 3 + 2];
+    sz[j] = v.radius[i] * (view.mode === 'groups' ? 4 : 6);
+  });
+  objs.coronas.geometry.attributes.aOn.needsUpdate = true;
+  objs.coronas.geometry.attributes.aCol.needsUpdate = true;
+  objs.coronas.geometry.attributes.aSize.needsUpdate = true;
+
+  // every link: a curve that fades from its start's colour to its end's (rewritten only when colours change)
+  const lineKey = `${S.linkColor}|${S.light}|${S.colorBy}|${Object.keys(S.hidden).join(',')}`;
+  if (lineKey !== v.lineKey) { v.lineKey = lineKey; colorLines(); }
+  const baseA = (v.E > 12000 ? 0.1 : v.E > 3000 ? 0.16 : 0.26) * (S.light ? 1.5 : 1);
+  objs.lines.material.opacity = focused ? Math.min(1, (S.light ? 0.05 : 0.03) / baseA) : 1;
 
   // lit links: tubes, arrows and flow dots, coloured by direction
   v.hi = [...lit].slice(0, HI_CAP).map((k) => {
@@ -403,9 +529,9 @@ function recolor() {
     const c = fl != null ? new THREE.Color(relColor(l.r)).offsetHSL(0, 0.1, 0.08) : l.s === fn ? OUT() : IN();
     return { k, c, w: fl != null ? 0.7 : 0.32 };
   });
-  objs.hiTubes.count = v.hi.length;
+  objs.hiTubes.count = v.hi.length * PIECES;
   objs.hiCones.count = S.arrows ? v.hi.length : 0;
-  v.hi.forEach((h, j) => { objs.hiTubes.setColorAt(j, h.c); objs.hiCones.setColorAt(j, h.c); });
+  v.hi.forEach((h, j) => { for (let q = 0; q < PIECES; q++) objs.hiTubes.setColorAt(j * PIECES + q, h.c); objs.hiCones.setColorAt(j, h.c); });
   objs.hiTubes.instanceColor.needsUpdate = true;
   objs.hiCones.instanceColor.needsUpdate = true;
 
@@ -425,60 +551,100 @@ function recolor() {
     for (let k = 0; k < v.E; k++) on[k] = relOn(v.links[k].r) && !lit.has(k) ? (focused ? 0.15 : 1) : 0;
     objs.flowAll.geometry.attributes.aOn.needsUpdate = true;
   }
-  v.settled = false; // re-place lit objects
+  v.litDirty = true; // re-place lit objects only
   updateLabelsSet();
   renderLegend();
 }
 
 // ---------------------------------------------------------------- per-frame geometry
+function writeNode(i) {
+  const v = V, p = v.pos, m = objs.nodes.instanceMatrix.array;
+  const r = v.radius[i] * (hover?.t === 'n' && hover.i === i ? 1.35 : sel?.t === 'n' && sel.i === i ? 1.25 : 1), o = i * 16;
+  m[o] = r; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0;
+  m[o + 4] = 0; m[o + 5] = r; m[o + 6] = 0; m[o + 7] = 0;
+  m[o + 8] = 0; m[o + 9] = 0; m[o + 10] = r; m[o + 11] = 0;
+  m[o + 12] = p[i * 3]; m[o + 13] = p[i * 3 + 1]; m[o + 14] = p[i * 3 + 2]; m[o + 15] = 1;
+}
 function writeGeometry() {
   const v = V, p = v.pos, { nodes, lines } = objs;
-  const m = nodes.instanceMatrix.array;
-  for (let i = 0; i < v.N; i++) {
-    const r = v.radius[i] * (hover?.t === 'n' && hover.i === i ? 1.35 : sel?.t === 'n' && sel.i === i ? 1.25 : 1), o = i * 16;
-    m[o] = r; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0;
-    m[o + 4] = 0; m[o + 5] = r; m[o + 6] = 0; m[o + 7] = 0;
-    m[o + 8] = 0; m[o + 9] = 0; m[o + 10] = r; m[o + 11] = 0;
-    m[o + 12] = p[i * 3]; m[o + 13] = p[i * 3 + 1]; m[o + 14] = p[i * 3 + 2]; m[o + 15] = 1;
-  }
+  for (let i = 0; i < v.N; i++) writeNode(i);
   nodes.instanceMatrix.needsUpdate = true;
+  v.litDirty = false;
+
+  // links bow outward from the middle of the graph, like orbits
+  const [cx0, cy0, cz0] = v.center, C = v.ctrl, SEG = v.seg, Wt = v.segW;
   const lp = lines.geometry.attributes.position.array;
   for (let k = 0; k < v.E; k++) {
-    const a = v.links[k].s * 3, b = v.links[k].t * 3, o = k * 6;
-    lp[o] = p[a]; lp[o + 1] = p[a + 1]; lp[o + 2] = p[a + 2]; lp[o + 3] = p[b]; lp[o + 4] = p[b + 1]; lp[o + 5] = p[b + 2];
+    const a = v.links[k].s * 3, b = v.links[k].t * 3;
+    const ax = p[a], ay = p[a + 1], az = p[a + 2], bx = p[b], by = p[b + 1], bz = p[b + 2];
+    let dx = bx - ax, dy = by - ay, dz = bz - az;
+    const L = Math.hypot(dx, dy, dz) || 1; dx /= L; dy /= L; dz /= L;
+    const mx = (ax + bx) / 2, my = (ay + by) / 2, mz = (az + bz) / 2;
+    let ox = mx - cx0, oy = my - cy0, oz = mz - cz0;
+    const d = ox * dx + oy * dy + oz * dz; ox -= d * dx; oy -= d * dy; oz -= d * dz;
+    let ol = Math.hypot(ox, oy, oz);
+    if (ol < 1e-3) { ox = -dy; oy = dx; oz = 0; ol = Math.hypot(ox, oy); if (ol < 1e-3) { ox = 0; oy = -dz; oz = dy; ol = Math.hypot(oy, oz) || 1; } }
+    const bend = L * 0.16 / ol;
+    const cx = mx + ox * bend, cy = my + oy * bend, cz = mz + oz * bend;
+    C[k * 3] = cx; C[k * 3 + 1] = cy; C[k * 3 + 2] = cz;
+    let o = k * SEG * 6;
+    for (let j = 0; j < SEG; j++) for (let e = 0; e < 2; e++) {
+      const w = (j + e) * 3, wa = Wt[w], wb = Wt[w + 1], wc = Wt[w + 2];
+      lp[o] = wa * ax + wb * cx + wc * bx; lp[o + 1] = wa * ay + wb * cy + wc * by; lp[o + 2] = wa * az + wb * cz + wc * bz; o += 3;
+    }
   }
   lines.geometry.attributes.position.needsUpdate = true;
+
+  const cp = objs.coronas.geometry.attributes.position.array;
+  v.suns.forEach((i, j) => { cp[j * 3] = p[i * 3]; cp[j * 3 + 1] = p[i * 3 + 1]; cp[j * 3 + 2] = p[i * 3 + 2]; });
+  objs.coronas.geometry.attributes.position.needsUpdate = true;
+
   if (objs.flowAll) {
-    const A = objs.flowAll.geometry.attributes.position.array, B = objs.flowAll.geometry.attributes.aB.array;
+    const A = objs.flowAll.geometry.attributes.position.array, B = objs.flowAll.geometry.attributes.aB.array, CC = objs.flowAll.geometry.attributes.aC.array;
     for (let k = 0; k < v.E; k++) {
       const a = v.links[k].s * 3, b = v.links[k].t * 3;
       A[k * 3] = p[a]; A[k * 3 + 1] = p[a + 1]; A[k * 3 + 2] = p[a + 2]; B[k * 3] = p[b]; B[k * 3 + 1] = p[b + 1]; B[k * 3 + 2] = p[b + 2];
     }
-    objs.flowAll.geometry.attributes.position.needsUpdate = true; objs.flowAll.geometry.attributes.aB.needsUpdate = true;
+    CC.set(C);
+    for (const n of ['position', 'aB', 'aC']) objs.flowAll.geometry.attributes[n].needsUpdate = true;
   }
   writeLit();
 }
 function writeLit() {
-  const v = V, p = v.pos, { hiTubes, hiCones, flowHi } = objs;
-  const per = flowHi?.userData.per || 0;
-  const FA = flowHi?.geometry.attributes.position.array, FB = flowHi?.geometry.attributes.aB.array;
-  const start = new THREE.Vector3(), tip = new THREE.Vector3(), dir = new THREE.Vector3();
+  const v = V, p = v.pos, C = v.ctrl, { hiTubes, hiCones, flowHi } = objs;
+  const per = flowHi?.userData.per || 0, fa = flowHi?.geometry.attributes;
+  const P = new Float32Array((PIECES + 1) * 3), A = new THREE.Vector3(), B = new THREE.Vector3(), dir = new THREE.Vector3();
   v.hi.forEach((h, j) => {
-    const l = v.links[h.k], a = l.s * 3, b = l.t * 3;
-    tmp.v.set(p[a], p[a + 1], p[a + 2]); tmp.w.set(p[b], p[b + 1], p[b + 2]);
-    dir.subVectors(tmp.w, tmp.v); const len = dir.length() || 0.001; dir.divideScalar(len);
-    tmp.q.setFromUnitVectors(tmp.z, dir);
-    const rs = v.radius[l.s], rt = v.radius[l.t];
-    start.copy(tmp.v).addScaledVector(dir, rs * 0.9);
-    const span = Math.max(0.001, len - (rs + rt) * 0.9);
-    tmp.m.compose(start, tmp.q, tmp.s.set(h.w, h.w, span)); hiTubes.setMatrixAt(j, tmp.m);
-    tip.copy(tmp.w).addScaledVector(dir, -rt * 1.05);
-    const cw = h.w * 3.4 + 0.5;
-    tmp.m.compose(tip, tmp.q, tmp.s.set(cw, cw, cw * 2.4)); hiCones.setMatrixAt(j, tmp.m);
-    if (FA) for (let q = j * per; q < j * per + per; q++) { start.toArray(FA, q * 3); tip.toArray(FB, q * 3); }
+    const l = v.links[h.k], a = l.s * 3, b = l.t * 3, c = h.k * 3;
+    const L = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]) || 1;
+    const cw = h.w * 3.4 + 0.5, cone = S.arrows ? cw * 2.4 : 0;
+    const tTip = 1 - Math.min(0.45, v.radius[l.t] * 1.05 / L);
+    const t0 = Math.min(0.4, v.radius[l.s] * 0.95 / L), t1 = Math.max(t0 + 0.01, tTip - cone / L);
+    for (let q = 0; q <= PIECES; q++) bez(p[a], p[a + 1], p[a + 2], C[c], C[c + 1], C[c + 2], p[b], p[b + 1], p[b + 2], t0 + (t1 - t0) * q / PIECES, P, q * 3);
+    for (let q = 0; q < PIECES; q++) {
+      A.fromArray(P, q * 3); B.fromArray(P, q * 3 + 3);
+      dir.subVectors(B, A); const len = dir.length() || 0.001; dir.divideScalar(len);
+      tmp.q.setFromUnitVectors(tmp.z, dir);
+      tmp.m.compose(A, tmp.q, tmp.s.set(h.w, h.w, len * 1.02)); hiTubes.setMatrixAt(j * PIECES + q, tmp.m);
+    }
+    if (S.arrows) {
+      const T = new Float32Array(3); bez(p[a], p[a + 1], p[a + 2], C[c], C[c + 1], C[c + 2], p[b], p[b + 1], p[b + 2], tTip, T, 0);
+      B.fromArray(T); A.fromArray(P, PIECES * 3);
+      dir.subVectors(B, A).normalize(); tmp.q.setFromUnitVectors(tmp.z, dir);
+      tmp.m.compose(B, tmp.q, tmp.s.set(cw, cw, cw * 2.4)); hiCones.setMatrixAt(j, tmp.m);
+    }
+    if (fa) for (let q = j * per; q < j * per + per; q++) {
+      fa.position.array.set([p[a], p[a + 1], p[a + 2]], q * 3); fa.aB.array.set([p[b], p[b + 1], p[b + 2]], q * 3);
+      fa.aC.array.set([C[c], C[c + 1], C[c + 2]], q * 3); fa.aR.array[q * 2] = t0; fa.aR.array[q * 2 + 1] = tTip;
+    }
   });
   hiTubes.instanceMatrix.needsUpdate = true; hiCones.instanceMatrix.needsUpdate = true;
-  if (FA) { flowHi.geometry.attributes.position.needsUpdate = true; flowHi.geometry.attributes.aB.needsUpdate = true; }
+  if (fa) for (const n of ['position', 'aB', 'aC', 'aR']) fa[n].needsUpdate = true;
+  // grow what you point at; put the last one back
+  const want = [hover?.t === 'n' ? hover.i : -1, sel?.t === 'n' ? sel.i : -1].filter((i) => i >= 0);
+  for (const i of [...(v.scaled || []), ...want]) writeNode(i);
+  v.scaled = want;
+  objs.nodes.instanceMatrix.needsUpdate = true;
   placeHalo(halo, hover?.t === 'n' ? hover.i : null, 7);
   placeHalo(halo2, sel?.t === 'n' && !(hover?.t === 'n' && hover.i === sel.i) ? sel.i : null, 6);
 }
@@ -512,6 +678,7 @@ function fitCamera(animate) {
   const { c, r } = bounds();
   const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12;
   scene.fog = new THREE.FogExp2(BG(), 0.32 / (r * 2.2));
+  V.center = [c.x, c.y, c.z]; V.settled = false;
   camera.far = dist * 20; camera.updateProjectionMatrix();
   if (animate) flyTo(c, dist, 1100);
   else { controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(0.25, 0.18, 1).normalize().multiplyScalar(dist)); }
@@ -521,13 +688,20 @@ function focusOnNode(i) {
   flyTo(new THREE.Vector3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]), 60 + V.radius[i] * 16);
 }
 controls.addEventListener('start', () => { userMoved = true; fly = null; });
+const rememberHome = () => { if (!home) home = { p: camera.position.clone(), t: controls.target.clone() }; };
+function goHome() {
+  if (!home) return;
+  fly = { t0: performance.now(), ms: 950, fromP: camera.position.clone(), fromT: controls.target.clone(), toP: home.p, toT: home.t };
+  home = null;
+}
 
 // ---------------------------------------------------------------- picking (screen space)
 const pointer = { x: 0, y: 0, in: false, moved: false, downX: 0, downY: 0, down: false };
 let W = 1, H = 1;
 const vp = new THREE.Matrix4();
+let vpE = vp.elements;
 function projectAll() {
-  const v = V, p = v.pos, e = vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+  const v = V, p = v.pos, e = (vpE = vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements);
   const k = H / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   for (let i = 0; i < v.N; i++) {
     const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
@@ -549,16 +723,28 @@ function pick() {
   }
   if (best != null) return { t: 'n', i: best };
   // links: lit ones first, then everything
+  const e = vpE, P = [0, 0, 0];
+  const proj = (x, y, z) => { const w = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w <= 0.1) return null;
+    return [((e[0] * x + e[4] * y + e[8] * z + e[12]) / w * 0.5 + 0.5) * W, (1 - ((e[1] * x + e[5] * y + e[9] * z + e[13]) / w * 0.5 + 0.5)) * H]; };
+  const segD = (ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / l2)); return Math.hypot(ax + dx * t - mx, ay + dy * t - my); };
   const tryLinks = (list) => {
     let bk = null, bd = 6;
     for (const k of list) {
       const l = v.links[k];
       if (!relOn(l.r) || v.sw[l.s] <= 0.1 || v.sw[l.t] <= 0.1) continue;
-      const ax = v.sx[l.s], ay = v.sy[l.s], bx = v.sx[l.t], by = v.sy[l.t];
-      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1;
-      const t = Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / len2));
-      const d = Math.hypot(ax + dx * t - mx, ay + dy * t - my);
-      if (d < bd) { bd = d; bk = k; }
+      // cheap reject: far from the box around the link
+      const x0 = Math.min(v.sx[l.s], v.sx[l.t]), x1 = Math.max(v.sx[l.s], v.sx[l.t]), y0 = Math.min(v.sy[l.s], v.sy[l.t]), y1 = Math.max(v.sy[l.s], v.sy[l.t]);
+      const pad = 6 + Math.max(x1 - x0, y1 - y0) * 0.25;
+      if (mx < x0 - pad || mx > x1 + pad || my < y0 - pad || my > y1 + pad) continue;
+      const a = l.s * 3, b = l.t * 3, c = k * 3, pp = v.pos, C = v.ctrl;
+      let px = v.sx[l.s], py = v.sy[l.s], best = Infinity;
+      for (let q = 1; q <= 6; q++) {
+        bez(pp[a], pp[a + 1], pp[a + 2], C[c], C[c + 1], C[c + 2], pp[b], pp[b + 1], pp[b + 2], q / 6, P, 0);
+        const s = proj(P[0], P[1], P[2]); if (!s) break;
+        best = Math.min(best, segD(px, py, s[0], s[1])); px = s[0]; py = s[1];
+      }
+      if (best < bd) { bd = best; bk = k; }
     }
     return bk;
   };
@@ -568,11 +754,13 @@ function pick() {
 }
 const same = (a, b) => (a && b ? a.t === b.t && a.i === b.i : a === b);
 
-canvas.addEventListener('pointermove', (e) => { const r = canvas.getBoundingClientRect(); pointer.x = e.clientX - r.left; pointer.y = e.clientY - r.top; pointer.in = true; pointer.moved = true; });
+const setPointer = (e) => { const r = canvas.getBoundingClientRect(); pointer.x = e.clientX - r.left; pointer.y = e.clientY - r.top; pointer.in = true; };
+canvas.addEventListener('pointermove', (e) => { setPointer(e); pointer.moved = true; });
 canvas.addEventListener('pointerleave', () => { pointer.in = false; setHover(null); });
-canvas.addEventListener('pointerdown', (e) => { pointer.down = true; pointer.downX = e.clientX; pointer.downY = e.clientY; });
+canvas.addEventListener('pointerdown', (e) => { setPointer(e); pointer.down = true; pointer.downX = e.clientX; pointer.downY = e.clientY; });
 canvas.addEventListener('pointerup', (e) => {
   pointer.down = false;
+  setPointer(e);
   if (Math.hypot(e.clientX - pointer.downX, e.clientY - pointer.downY) > 5 || !V) return;
   projectAll();
   const hit = pick();
@@ -582,8 +770,54 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('dblclick', () => {
   if (!V || hover?.t !== 'n') return;
   const n = V.nodes[hover.i];
-  if (n.isGroup) { view = { mode: 'group', group: n.g }; show(); } else focusOnNode(hover.i);
+  if (n.isGroup) { view = { mode: 'group', group: n.g }; show(); } else { rememberHome(); focusOnNode(hover.i); }
 });
+
+// two-finger swipe turns (or zooms, in settings), pinch zooms toward the cursor, a mouse wheel zooms, shift-swipe slides
+const sph = new THREE.Spherical();
+let trackpadUntil = 0, gestureScale = 1;
+function turnBy(dx, dy) {
+  const off = tmp.v.copy(camera.position).sub(controls.target);
+  sph.setFromVector3(off);
+  sph.theta += dx * 0.005;
+  sph.phi = THREE.MathUtils.clamp(sph.phi + dy * 0.005, 0.05, Math.PI - 0.05);
+  off.setFromSpherical(sph);
+  camera.position.copy(controls.target).add(off);
+}
+function zoomAt(mx, my, s) {
+  const dist = camera.position.distanceTo(controls.target);
+  const nd = THREE.MathUtils.clamp(dist * s, 2, camera.far * 0.4);
+  s = nd / dist;
+  const ray = new THREE.Vector3(mx / W * 2 - 1, -(my / H) * 2 + 1, 0.5).unproject(camera).sub(camera.position).normalize();
+  const fwd = camera.getWorldDirection(new THREE.Vector3());
+  const point = camera.position.clone().addScaledVector(ray, dist / Math.max(0.2, ray.dot(fwd)));
+  camera.position.sub(point).multiplyScalar(s).add(point);
+  controls.target.sub(point).multiplyScalar(s).add(point);
+}
+function slideBy(dx, dy) {
+  const k = camera.position.distanceTo(controls.target) * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / H;
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+  const move = right.multiplyScalar(dx * k).addScaledVector(up, -dy * k);
+  camera.position.add(move); controls.target.add(move);
+}
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault(); e.stopImmediatePropagation(); // OrbitControls would treat every swipe as zoom
+  if (!V) return;
+  fly = null; userMoved = true;
+  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, now = performance.now();
+  let dx = e.deltaX, dy = e.deltaY;
+  if (e.deltaMode === 1) { dx *= 16; dy *= 16; } else if (e.deltaMode === 2) { dx *= H; dy *= H; }
+  if (dx !== 0 || (dy !== 0 && !Number.isInteger(dy))) trackpadUntil = now + 400;
+  const mouse = e.deltaMode !== 0 || (now > trackpadUntil && dx === 0 && e.wheelDeltaY && e.wheelDeltaY % 120 === 0);
+  if (e.ctrlKey || e.metaKey) zoomAt(mx, my, Math.exp(dy * 0.012));
+  else if (mouse) zoomAt(mx, my, Math.exp(dy * 0.0015));
+  else if (e.shiftKey) slideBy(dx, dy);
+  else if (S.swipe === 'zoom') zoomAt(mx, my, Math.exp(dy * 0.004));
+  else turnBy(dx, dy);
+}, { capture: true, passive: false });
+// Safari sends pinches as gesture events
+canvas.addEventListener('gesturestart', (e) => { e.preventDefault(); gestureScale = 1; });
+canvas.addEventListener('gesturechange', (e) => { e.preventDefault(); zoomAt(pointer.x, pointer.y, gestureScale / e.scale); gestureScale = e.scale; });
 
 function setHover(h) {
   if (same(h, hover)) return;
@@ -594,11 +828,11 @@ function setHover(h) {
 }
 
 // ---------------------------------------------------------------- selection
-function clearSelection() { sel = null; $('#details').hidden = true; recolor(); }
+function clearSelection() { sel = null; $('#details').hidden = true; recolor(); goHome(); }
 function selectIndex(i, flyThere = true) {
   sel = { t: 'n', i };
   recolor();
-  if (flyThere) focusOnNode(i);
+  if (flyThere) { rememberHome(); focusOnNode(i); }
   const n = V.nodes[i];
   if (n.isGroup) renderGroupDetails(groups.get(n.g)); else renderNodeDetails(byId.get(n.id));
 }
@@ -607,6 +841,7 @@ function selectLink(k) {
   recolor();
   const l = V.links[k], p = V.pos;
   const a = new THREE.Vector3().fromArray(p, l.s * 3), b = new THREE.Vector3().fromArray(p, l.t * 3);
+  rememberHome();
   flyTo(a.clone().add(b).multiplyScalar(0.5), Math.max(80, a.distanceTo(b) * 1.4));
   if (l.count) renderGroupLinkDetails(l); else renderLinkDetails(l);
 }
@@ -821,17 +1056,27 @@ function renderChrome() {
 }
 function renderLegend() {
   if (!V) return;
-  let html;
-  if (focusNode() != null) {
+  let html, note = '';
+  const fn = focusNode(), fl = focusLink();
+  if (fn != null) {
     const o = S.light ? '#c26a00' : '#ffb547', i = S.light ? '#00908a' : '#3ddbd9';
     html = `<span><i style="background:${o}"></i>it uses</span><span><i style="background:${i}"></i>uses it</span>`;
+  } else if (fl != null) {
+    const r = V.links[fl].r;
+    html = `<span><i style="background:${relColor(r)}"></i>${esc(relWord(r))}</span>`;
+  } else if (S.colorBy === 'group') {
+    const size = new Map();
+    for (const n of V.nodes) if (!n.ghost) size.set(n.g, (size.get(n.g) || 0) + (n.isGroup ? n.count : 1));
+    html = [...size.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)
+      .map(([g]) => { baseNodeColor({ g }, tmp.c); return `<span><i style="background:#${tmp.c.getHexString()}"></i>${esc(groups.get(g)?.name)}</span>`; }).join('');
+    note = 'Each colour is a group of code that works together. The bright one in each is its busiest part.';
+  } else if (S.colorBy === 'kind') {
+    html = Object.entries(KIND_COLORS).map(([k, c]) => `<span><i style="background:${c}"></i>${esc(k)}</span>`).join('');
   } else {
-    const seen = new Map();
-    for (const l of V.links) if (relOn(l.r)) seen.set(l.r, (seen.get(l.r) || 0) + 1);
-    html = [...seen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([r]) => `<span><i style="background:${relColor(r)}"></i>${esc(relWord(r))}</span>`).join('');
+    html = ''; note = 'Each colour is a folder.';
   }
-  const note = S.flow === 'off' ? '' : `<span class="note">dots travel from the user to the thing it uses</span>`;
-  $('#legend').innerHTML = html + note;
+  if (S.flow !== 'off' && (fn != null || fl != null || S.flow === 'all')) note = 'Dots travel from the user to the thing it uses.';
+  $('#legend').innerHTML = html + (note ? `<span class="note">${esc(note)}</span>` : '');
 }
 function renderRelations() {
   const counts = new Map();
@@ -856,6 +1101,9 @@ function applyTheme() {
   scene.background = bg;
   if (scene.fog) scene.fog.color = bg;
   controls.autoRotate = !!S.rotate;
+  stars.visible = !!S.stars && !S.light;
+  if (objs.coronas) objs.coronas.visible = !S.light;
+  rimUniform.value = S.light ? 0.45 : 1.4;
   const blend = S.light ? THREE.NormalBlending : THREE.AdditiveBlending;
   for (const f of [objs.flowAll, objs.flowHi]) if (f && f.material.blending !== blend) { f.material.blending = blend; f.material.needsUpdate = true; }
   for (const h of [halo, halo2]) if (h.material.blending !== blend) { h.material.blending = blend; h.material.needsUpdate = true; }
@@ -867,7 +1115,7 @@ document.querySelectorAll('[data-set]').forEach((input) => {
     S[k] = input.type === 'checkbox' ? input.checked : input.type === 'range' ? +input.value : input.value;
     save();
     if (!V) { applyTheme(); return; }
-    if (k === 'colorBy' || k === 'light') for (let i = 0; i < V.N; i++) { baseNodeColor(V.nodes[i], tmp.c); tmp.c.toArray(V.baseCol, i * 3); }
+    if (k === 'colorBy' || k === 'light') fillBaseColors(V);
     if (k === 'sizeByLinks') sizeNodes();
     if (k === 'flow') buildAmbientFlow();
     if (k === 'labels') updateLabelsSet();
@@ -923,6 +1171,8 @@ addEventListener('keydown', (e) => {
   if (e.key === '/') { e.preventDefault(); search.focus(); search.select(); }
   else if (e.key === 'f' || e.key === 'F') { if (V) fitCamera(true); }
   else if (e.key === 'Escape') clearSelection();
+  else if (V && e.key.startsWith('Arrow')) { e.preventDefault(); fly = null; turnBy(e.key === 'ArrowLeft' ? -30 : e.key === 'ArrowRight' ? 30 : 0, e.key === 'ArrowUp' ? -30 : e.key === 'ArrowDown' ? 30 : 0); }
+  else if (V && (e.key === '+' || e.key === '=' || e.key === '-')) { fly = null; zoomAt(W / 2, H / 2, e.key === '-' ? 1.25 : 0.8); }
 });
 
 // ---------------------------------------------------------------- loop
@@ -950,6 +1200,7 @@ function tick() {
     if (t >= 1) fly = null;
   }
   controls.update();
+  stars.position.copy(camera.position); stars.scale.setScalar(camera.far * 0.5);
   if (!V || !objs.nodes) { renderer.render(scene, camera); return; }
 
   // ease drawn positions toward the layout
@@ -959,8 +1210,9 @@ function tick() {
     for (let j = 0; j < p.length; j++) { const d = q[j] - p[j]; if (d > 0.02 || d < -0.02) { p[j] += d * f; moving = true; } else p[j] = q[j]; }
     writeGeometry();
     if (!moving) V.settled = true;
-  }
+  } else if (V.litDirty) { V.litDirty = false; writeLit(); }
 
+  objs.coronas.material.uniforms.uScale.value = H / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * renderer.getPixelRatio();
   for (const fl of [objs.flowAll, objs.flowHi]) if (fl) {
     fl.material.uniforms.uTime.value = now / 1000;
     fl.material.uniforms.uSpeed.value = S.speed * 9;

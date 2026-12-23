@@ -16,7 +16,7 @@
     <p>Code graphs in 3D</p>
   </header>
   <ul id="project-list" aria-label="Projects"></ul>
-  <footer><kbd>/</kbd> search · <kbd>F</kbd> fit · <kbd>Esc</kbd> clear</footer>
+  <footer>Swipe to turn · pinch to zoom · drag to turn · right-drag to slide<br><kbd>/</kbd> search · <kbd>F</kbd> fit · <kbd>Esc</kbd> back</footer>
 </aside>
 
 <main id="stage">
@@ -58,6 +58,18 @@
         <option value="off">Off</option>
       </select>
     </label>
+    <label class="row">Two-finger swipe
+      <select data-set="swipe">
+        <option value="turn">Turns the view</option>
+        <option value="zoom">Zooms</option>
+      </select>
+    </label>
+    <label class="row">Link colours
+      <select data-set="linkColor">
+        <option value="group">Match the groups they join</option>
+        <option value="kind">By kind of link</option>
+      </select>
+    </label>
     <label class="row">Flow speed <input data-set="speed" type="range" min="1" max="10" step="1"></label>
     <label class="row">Names
       <select data-set="labels">
@@ -75,7 +87,8 @@
     </label>
     <label class="check"><input data-set="glow" type="checkbox"> Glow</label>
     <label class="check"><input data-set="arrows" type="checkbox"> Arrows on lit links</label>
-    <label class="check"><input data-set="sizeByLinks" type="checkbox"> Bigger dots for busier things</label>
+    <label class="check"><input data-set="stars" type="checkbox"> Stars in the background</label>
+    <label class="check"><input data-set="sizeByLinks" type="checkbox"> Bigger planets for busier things</label>
     <label class="check"><input data-set="rotate" type="checkbox"> Slowly turn the view</label>
     <label class="check"><input data-set="light" type="checkbox"> Light background</label>
     <h3>Link types</h3>
