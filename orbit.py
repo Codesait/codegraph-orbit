@@ -92,8 +92,89 @@ def slim(graph):
     return {"nodes": nodes, "links": links, "commit": graph.get("built_at_commit") or ""}
 
 
+def spannercg_db(folder):
+    """SpannerCG keeps a local copy of its graph in <repo>/.spannercg/spannercg.db."""
+    path = os.path.join(folder, ".spannercg", "spannercg.db")
+    return path if os.path.isfile(path) else None
+
+
+def _short(label):
+    return label.strip().lstrip(".").split("(")[0]
+
+
+def merge_spannercg(data, db_path):
+    """Add the calls and creations SpannerCG found, for languages graphify found no calls in.
+
+    graphify reads some languages (Dart, for one) without recording calls between functions.
+    SpannerCG does record them, but for most languages it matches by name, so a call to a name
+    defined in more than one place is marked as a guess ("probably calls").
+    """
+    import sqlite3
+    from urllib.parse import quote
+
+    by_line, by_name, file_node = {}, {}, {}
+    for n in data["nodes"]:
+        f = n["f"]
+        if not f:
+            continue
+        line = n["l"][1:] if n["l"].startswith("L") else ""
+        if line.isdigit():
+            by_line.setdefault((f, int(line)), n["id"])
+        by_name.setdefault((f, _short(n["label"])), n["id"])
+        if os.path.basename(f) == n["label"]:
+            file_node[f] = n["id"]
+    graphify_calls = {}
+    for l in data["links"]:
+        if l["r"] == "calls" and l["f"]:
+            ext = os.path.splitext(l["f"])[1]
+            graphify_calls[ext] = graphify_calls.get(ext, 0) + 1
+    seen = {(l["source"], l["target"], l["r"]) for l in data["links"]}
+
+    con = sqlite3.connect(f"file:{quote(db_path)}?mode=ro&immutable=1", uri=True)
+    try:
+        names = dict(con.execute(
+            "SELECT name, count(*) FROM nodes WHERE kind IN ('method','function','class','constant','constructor') GROUP BY name"))
+        rows = con.execute("""
+            SELECT e.kind, e.line, s.file_path, s.start_line, s.name, t.file_path, t.start_line, t.name
+            FROM edges e JOIN nodes s ON s.id = e.source JOIN nodes t ON t.id = e.target
+            WHERE e.kind IN ('calls', 'instantiates')""").fetchall()
+    finally:
+        con.close()
+
+    # use SpannerCG for a language only where graphify found far fewer calls
+    scg_calls = {}
+    for row in rows:
+        if row[0] == "calls":
+            ext = os.path.splitext(row[2])[1]
+            scg_calls[ext] = scg_calls.get(ext, 0) + 1
+    use = {ext for ext, n in scg_calls.items() if graphify_calls.get(ext, 0) < n * 0.2}
+
+    def find(f, line, name):
+        return by_line.get((f, line)) or by_name.get((f, name))
+
+    added = 0
+    for kind, line, sf, sl, sn, tf, tl, tn in rows:
+        if os.path.splitext(sf)[1] not in use:
+            continue  # graphify already covers calls in this language
+        s = find(sf, sl, sn) or file_node.get(sf)
+        t = find(tf, tl, tn)
+        if not s or not t or s == t:
+            continue
+        guess = kind == "calls" and names.get(tn, 0) > 1
+        r = "probably_calls" if guess else kind
+        if (s, t, r) in seen:
+            continue
+        seen.add((s, t, r))
+        data["links"].append({"source": s, "target": t, "r": r, "c": "guess" if guess else "spannercg",
+                              "f": sf, "l": f"L{line}" if line else ""})
+        added += 1
+    data["spannercg"] = added
+    return data
+
+
 class Projects:
-    def __init__(self, graph_paths):
+    def __init__(self, graph_paths, use_spannercg=True):
+        self.use_spannercg = use_spannercg
         self.items, seen = [], {}
         for p in graph_paths:
             name, folder = project_name(p)
@@ -109,7 +190,8 @@ class Projects:
             try:
                 g = self.load(p["id"])
                 out.append({"id": p["id"], "name": p["name"], "folder": p["folder"],
-                            "nodes": len(g["nodes"]), "links": len(g["links"]), "commit": g["commit"][:8]})
+                            "nodes": len(g["nodes"]), "links": len(g["links"]), "commit": g["commit"][:8],
+                            "spannercg": g.get("spannercg", 0)})
             except (OSError, ValueError) as err:
                 out.append({"id": p["id"], "name": p["name"], "folder": p["folder"], "error": str(err)})
         return out
@@ -118,13 +200,19 @@ class Projects:
         p = next((x for x in self.items if x["id"] == pid), None)
         if p is None:
             raise KeyError(pid)
-        mtime = os.path.getmtime(p["graph"])
+        db = spannercg_db(p["folder"]) if self.use_spannercg else None
+        mtime = (os.path.getmtime(p["graph"]), os.path.getmtime(db) if db else 0)
         with self._lock:
             hit = self._cache.get(pid)
             if hit and hit[0] == mtime:
                 return hit[1]
         with open(p["graph"], encoding="utf-8") as fh:
             data = slim(json.load(fh))
+        if db:
+            try:
+                merge_spannercg(data, db)
+            except Exception as err:  # a broken or newer SpannerCG file should never stop the viewer
+                print(f"orbit: skipped SpannerCG data for {p['name']}: {err}", file=sys.stderr)
         with self._lock:
             self._cache[pid] = (mtime, data)
         return data
@@ -144,7 +232,10 @@ def make_handler(projects):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the browser cancelled the request (switching projects, reloading)
 
         def send_json(self, obj, code=200):
             self.send(code, json.dumps(obj, separators=(",", ":")).encode(), "application/json")
@@ -179,6 +270,7 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=7455)
     ap.add_argument("--host", default="127.0.0.1", help="interface to listen on (default: this computer only)")
     ap.add_argument("--no-open", action="store_true", help="don't open a browser")
+    ap.add_argument("--no-spannercg", action="store_true", help="ignore SpannerCG data (.spannercg/spannercg.db) next to a project")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
 
@@ -196,7 +288,7 @@ def main(argv=None):
         print("orbit: nothing to show. Pass project folders that contain graphify-out/graph.json, or --scan DIR.", file=sys.stderr)
         return 1
 
-    projects = Projects(graphs)
+    projects = Projects(graphs, use_spannercg=not args.no_spannercg)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(projects))
     url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '') else args.host}:{args.port}"
     print(f"codegraph-orbit {__version__}: {len(graphs)} project(s) at {url}  (Ctrl-C to stop)")

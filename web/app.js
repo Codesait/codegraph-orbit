@@ -12,12 +12,12 @@ const fmt = (n) => Number(n).toLocaleString('en');
 
 // ---------------------------------------------------------------- look
 const REL_COLORS = {
-  calls: '#f2a65a', indirect_call: '#e0894a', imports: '#6cb8ff', imports_from: '#4f9be8',
+  calls: '#f2a65a', indirect_call: '#e0894a', probably_calls: '#a98a6a', imports: '#6cb8ff', imports_from: '#4f9be8',
   contains: '#7d8596', method: '#b48cff', references: '#7ee0a8', inherits: '#ff7aa8',
   implements: '#ff9ec0', extends: '#ff7aa8', declares: '#d6c36a', instantiates: '#5fd4d4', decorates: '#c9a0ff',
 };
 const REL_WORDS = {
-  calls: 'calls', indirect_call: 'may call', imports: 'imports', imports_from: 'imports from', contains: 'contains',
+  calls: 'calls', indirect_call: 'may call', probably_calls: 'probably calls', imports: 'imports', imports_from: 'imports from', contains: 'contains',
   method: 'has method', references: 'refers to', inherits: 'inherits from', implements: 'implements',
   extends: 'extends', declares: 'declares', instantiates: 'creates', decorates: 'decorates',
 };
@@ -932,7 +932,7 @@ function renderTip() {
     const l = V.links[hover.i], a = V.nodes[l.s], b = V.nodes[l.t];
     tip.innerHTML = l.count
       ? `<div class="k">between groups</div><div class="n">${esc(a.label)} → ${esc(b.label)}</div><div class="f">${fmt(l.count)} links</div>`
-      : `<div class="k" style="color:${relColor(l.r)}">${esc(relWord(l.r))}</div><div class="n">${esc(a.label)} <span style="font-weight:400">${esc(relWord(l.r))}</span> ${esc(b.label)}</div><div class="f">${esc(l.raw.f)}${l.raw.l ? ':' + esc(String(l.raw.l).replace(/^L/, '')) : ''}</div>`;
+      : `<div class="k" style="color:${relColor(l.r)}">${esc(relWord(l.r))}${l.raw.c === 'guess' ? ' · a guess' : l.raw.c === 'spannercg' ? ' · from SpannerCG' : ''}</div><div class="n">${esc(a.label)} <span style="font-weight:400">${esc(relWord(l.r))}</span> ${esc(b.label)}</div><div class="f">${esc(l.raw.f)}${l.raw.l ? ':' + esc(String(l.raw.l).replace(/^L/, '')) : ''}</div>`;
   }
   tip.hidden = false;
   placeTip();
@@ -1019,13 +1019,18 @@ function renderGroupDetails(g) {
     b.onmouseleave = () => setHover(null);
   });
 }
+function linkSource(raw) {
+  if (raw.c === 'guess') return `Found by SpannerCG by matching the name. ${esc(byId.get(raw.target)?.label)} is defined in more than one place, so this may point at a different one. · `;
+  if (raw.c === 'spannercg') return 'Found by SpannerCG · ';
+  return raw.c ? esc(String(raw.c).toLowerCase()) + ' · ' : '';
+}
 function renderLinkDetails(l) {
   const a = V.nodes[l.s], b = V.nodes[l.t];
   openDetails(`
     <div class="kind" style="color:${relColor(l.r)}">${esc(relWord(l.r))}</div>
     <p class="sentence"><b>${esc(a.label)}</b> ${esc(relWord(l.r))} <b>${esc(b.label)}</b></p>
     <div class="where">${editorLink(l.raw.f, l.raw.l)}</div>
-    <div class="meta">${l.raw.c ? esc(String(l.raw.c).toLowerCase()) + ' · ' : ''}the dots travel from ${esc(a.label)} to ${esc(b.label)}</div>
+    <div class="meta">${linkSource(l.raw)}the dots travel from ${esc(a.label)} to ${esc(b.label)}</div>
     <div class="btns">
       <button class="btn" type="button" data-node="${esc(a.id)}">Go to ${esc(a.label)}</button>
       <button class="btn" type="button" data-node="${esc(b.id)}">Go to ${esc(b.label)}</button>
@@ -1052,7 +1057,7 @@ function renderChrome() {
   $('#view-groups').setAttribute('aria-pressed', view.mode !== 'all');
   $('#view-all').setAttribute('aria-pressed', view.mode === 'all');
   renderLegend();
-  setStatus(`${fmt(V.N)} ${view.mode === 'groups' ? 'groups' : 'things'} · ${fmt(V.E)} links${project.commit ? ' · built at ' + project.commit : ''}`);
+  setStatus(`${fmt(V.N)} ${view.mode === 'groups' ? 'groups' : 'things'} · ${fmt(V.E)} links${raw.spannercg ? ` (${fmt(raw.spannercg)} from SpannerCG)` : ''}${project.commit ? ' · built at ' + project.commit : ''}`);
 }
 function renderLegend() {
   if (!V) return;

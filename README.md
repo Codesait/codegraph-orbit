@@ -50,6 +50,16 @@ python3 orbit.py --port 8000 --no-open ~/code/app
 
 Graphs are re-read when they change, so rebuild with graphify and switch tabs to see the new version.
 
+### Fill in calls with SpannerCG (optional)
+
+graphify reads some languages, Dart among them, without recording which function calls which. If a project also has a [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) index (`.spannercg/spannercg.db`, made by `spannercg index`), orbit adds SpannerCG's calls and creations for those languages:
+
+- **calls** when the name it calls is defined in one place,
+- **probably calls** when the name is defined in more than one place and SpannerCG had to guess. These are drawn dimmer, say "a guess" on hover, and can be hidden with the link-type filters in settings,
+- **creates** for `Foo()` constructor calls.
+
+Languages where graphify already finds calls are left as they are. Calls into code outside the project (framework widgets, the standard library) are left out. Run with `--no-spannercg` to ignore SpannerCG data.
+
 ## Controls
 
 | Do this | To |
