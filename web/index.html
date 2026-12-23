@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>codegraph-orbit</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/3d-force-graph@1.81.7/dist/3d-force-graph.min.js"
+        integrity="sha384-p2xkXX6b8ssREVfrt0gnby5eKRFvFmqH5+l5DB5oSeUWNHqoFcmILrLiRDX6foET"
+        crossorigin="anonymous"></script>
+</head>
+<body>
+<aside id="projects">
+  <header>
+    <h1>Orbit</h1>
+    <p>Code graphs in 3D</p>
+  </header>
+  <ul id="project-list" aria-label="Projects"></ul>
+  <footer><kbd>/</kbd> search · <kbd>F</kbd> fit · <kbd>Esc</kbd> clear</footer>
+</aside>
+
+<main id="stage">
+  <div id="graph" aria-label="3D code graph"></div>
+
+  <div id="topbar">
+    <nav id="crumbs" aria-label="Where you are"></nav>
+    <div id="search-wrap">
+      <input id="search" type="search" placeholder="Find a file, class or function" autocomplete="off" spellcheck="false">
+      <ul id="search-results" hidden></ul>
+    </div>
+    <div class="seg" role="group" aria-label="View">
+      <button id="view-groups" type="button">Groups</button>
+      <button id="view-all" type="button">Everything</button>
+    </div>
+    <button id="settings-btn" type="button" aria-expanded="false" aria-controls="settings">Settings</button>
+  </div>
+
+  <section id="settings" hidden aria-label="Settings">
+    <h2>Settings</h2>
+    <label class="row">Flow motion
+      <select data-set="flow">
+        <option value="selected">On what you pick</option>
+        <option value="all">Everywhere</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
+    <label class="row">Flow speed <input data-set="speed" type="range" min="1" max="10" step="1"></label>
+    <label class="row">Colour things by
+      <select data-set="colorBy">
+        <option value="group">Group</option>
+        <option value="folder">Folder</option>
+        <option value="kind">Kind</option>
+      </select>
+    </label>
+    <label class="check"><input data-set="arrows" type="checkbox"> Arrows on links</label>
+    <label class="check"><input data-set="focus" type="checkbox"> Fade the rest when I pick something</label>
+    <label class="check"><input data-set="sizeByLinks" type="checkbox"> Bigger dots for busier things</label>
+    <label class="check"><input data-set="rotate" type="checkbox"> Slowly turn the view</label>
+    <label class="check"><input data-set="light" type="checkbox"> Light background</label>
+    <h3>Link types</h3>
+    <div id="relations"></div>
+    <div class="actions">
+      <button id="relayout" type="button">Shake the layout</button>
+      <button id="fit" type="button">Fit to view</button>
+    </div>
+  </section>
+
+  <section id="details" hidden aria-live="polite"></section>
+  <div id="legend"></div>
+  <div id="status" role="status"></div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
