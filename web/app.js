@@ -30,7 +30,7 @@ const HI_CAP = 1500;     // most links drawn lit at once
 const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 
 // ---------------------------------------------------------------- settings
-const DEFAULTS = { flow: 'selected', speed: 4, labels: 'smart', colorBy: 'group', linkColor: 'group', swipe: 'turn', stars: true, glow: true, arrows: true, sizeByLinks: true, rotate: false, light: false, hidden: {} };
+const DEFAULTS = { flow: 'selected', speed: 4, labels: 'smart', colorBy: 'group', linkColor: 'group', swipe: 'turn', spacing: 1.6, stars: true, glow: true, arrows: true, sizeByLinks: true, rotate: false, light: false, hidden: {} };
 let S;
 try { S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('orbit:settings') || '{}') }; } catch { S = { ...DEFAULTS }; }
 if (!['selected', 'all', 'off'].includes(S.flow)) S.flow = 'selected';
@@ -293,7 +293,7 @@ async function show() {
   renderChrome();
 
   // layout: cached, or computed in the worker
-  const key = ['v2', project.id, raw.commit, viewKey(), N, E].join('|');
+  const key = ['v4', project.id, raw.commit, viewKey(), N, E, S.spacing].join('|');
   v.key = key;
   const cached = await cache.get(key);
   if (V !== v) return;
@@ -337,7 +337,7 @@ function startLayout(v) {
   v.nodes.forEach((n, i) => (groupsArr[i] = n.g ?? 0));
   const linkArr = new Uint32Array(v.E * 2);
   v.links.forEach((l, k) => { linkArr[k * 2] = l.s; linkArr[k * 2 + 1] = l.t; });
-  worker.postMessage({ groups: groupsArr, links: linkArr, sizes: v.radius });
+  worker.postMessage({ groups: groupsArr, links: linkArr, sizes: v.radius, spacing: +S.spacing });
 }
 
 function runAfterLayout() { const f = afterLayout; afterLayout = null; if (f) setTimeout(f, 50); }
@@ -1119,6 +1119,7 @@ document.querySelectorAll('[data-set]').forEach((input) => {
     if (k === 'sizeByLinks') sizeNodes();
     if (k === 'flow') buildAmbientFlow();
     if (k === 'labels') updateLabelsSet();
+    if (k === 'spacing') { show(); return; }
     applyTheme(); focusKey = ''; recolor(); V.settled = false;
   });
 });

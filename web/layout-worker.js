@@ -8,14 +8,15 @@ importScripts(
 let job = 0;
 
 self.onmessage = (e) => {
-  const { groups, links, sizes } = e.data; // groups[i] = group of node i; links = Uint32Array [s0,t0,s1,t1,...]
+  const { groups, links, sizes } = e.data;
+  const space = e.data.spacing || 1.6; // 1 = snug, bigger = more room // groups[i] = group of node i; links = Uint32Array [s0,t0,s1,t1,...]
   const id = ++job;
   const n = groups.length;
   const big = n > 3000;
 
   // Start each group as a cluster on a sphere, so the layout settles faster and groups stay together.
   const groupIds = [...new Set(groups)];
-  const R = Math.cbrt(n) * 22 + 40;
+  const R = (Math.cbrt(n) * 22 + 40) * space * 1.6;
   const anchor = new Map();
   groupIds.forEach((g, i) => {
     const k = groupIds.length;
@@ -34,13 +35,13 @@ self.onmessage = (e) => {
 
   const sim = d3.forceSimulation(nodes, 3).stop()
     .force('link', d3.forceLink(L).id((d) => d.i)
-      .distance((l) => (l.source.g === l.target.g ? 14 : 34) + (sizes ? sizes[l.source.i] + sizes[l.target.i] : 0))
-      .strength((l) => (l.source.g === l.target.g ? 0.5 : 0.08)))
-    .force('charge', d3.forceManyBody().strength(big ? -22 : -34).theta(big ? 1.1 : 0.9).distanceMax(R * 1.5))
-    .force('gx', d3.forceX((d) => anchor.get(d.g)[0]).strength(0.035))
-    .force('gy', d3.forceY((d) => anchor.get(d.g)[1]).strength(0.035))
-    .force('gz', d3.forceZ((d) => anchor.get(d.g)[2]).strength(0.035))
-    .force('collide', n < 8000 && sizes ? d3.forceCollide((d) => sizes[d.i] * 1.15 + 1).strength(0.7).iterations(1) : null)
+      .distance((l) => ((l.source.g === l.target.g ? 14 : 34) + (sizes ? sizes[l.source.i] + sizes[l.target.i] : 0)) * space)
+      .strength((l) => (l.source.g === l.target.g ? 0.5 : 0.02)))
+    .force('charge', d3.forceManyBody().strength((big ? -22 : -34) * space * space).theta(big ? 1.1 : 0.9).distanceMax(R * 1.5))
+    .force('gx', d3.forceX((d) => anchor.get(d.g)[0]).strength(0.07))
+    .force('gy', d3.forceY((d) => anchor.get(d.g)[1]).strength(0.07))
+    .force('gz', d3.forceZ((d) => anchor.get(d.g)[2]).strength(0.07))
+    .force('collide', n < 20000 && sizes ? d3.forceCollide((d) => sizes[d.i] * (1 + space * 0.5) + space * 2).strength(0.8).iterations(big ? 1 : 2) : null)
     .alphaDecay(big ? 0.045 : 0.03)
     .velocityDecay(0.35);
 

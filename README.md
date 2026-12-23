@@ -17,7 +17,7 @@ codegraph-orbit is a small local viewer for code graphs built by [graphify](http
 - **Layouts are saved** in your browser, so a project you've opened before appears instantly.
 - **Groups for big projects**: graphs over 2,500 things open as groups of related code. Double-click a group to open it, with its outside neighbours greyed out.
 - **Search** any file, class or function, even when it's hidden inside a group.
-- **Settings** that stay put: flow motion (on what you point at, everywhere, or off) and its speed, names (smart, only around what you point at, or off), colour by group, folder or kind, glow, arrows, dot size by number of links, slow auto-turn, light or dark, and which link types to show.
+- **Settings** that stay put: spacing (snug, roomy or wide), flow motion (on what you point at, everywhere, or off) and its speed, names (smart, only around what you point at, or off), colour by group, folder or kind, glow, arrows, dot size by number of links, slow auto-turn, light or dark, and which link types to show.
 
 Everything runs on your computer, with nothing loaded from the internet. The server only listens on `127.0.0.1` and only reads the graph files you point it at. three.js and d3-force-3d are included in `web/vendor/`.
 
